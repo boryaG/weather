@@ -1,0 +1,36 @@
+name: rain-alert
+on:
+  schedule:
+    - cron: "0 4 * * *"   # 07:00 in summer (UTC+3)
+    - cron: "0 5 * * *"   # 07:00 in winter (UTC+2)
+  workflow_dispatch:
+env:
+  LAT: "32.08"   # Tel Aviv: change to your city
+  LON: "34.78"
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          python3 - <<'EOF'
+          import json, os, urllib.request, urllib.parse
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+          now = datetime.now(ZoneInfo("Asia/Jerusalem"))
+          if os.environ.get("GITHUB_EVENT_NAME") == "schedule" and now.hour != 7:
+              raise SystemExit  # skip the run that isn't 7:00 local
+          url = ("https://api.open-meteo.com/v1/forecast?latitude={LAT}&longitude={LON}"
+                 "&hourly=precipitation_probability,precipitation&forecast_days=1"
+                 "&timezone=Asia%2FJerusalem").format(**os.environ)
+          h = json.load(urllib.request.urlopen(url))["hourly"]
+          rainy = [t[11:16] for t, p, mm in zip(h["time"], h["precipitation_probability"], h["precipitation"])
+                   if p >= 50 or mm >= 0.3]
+          if rainy:
+              txt = f"☔ Rain expected today\nHours: {', '.join(rainy)}\nMax chance: {max(h['precipitation_probability'])}%"
+              data = urllib.parse.urlencode({"chat_id": os.environ["TG_CHAT"], "text": txt}).encode()
+              urllib.request.urlopen(f"https://api.telegram.org/bot{os.environ['TG_TOKEN']}/sendMessage", data)
+          print("rain hours:", rainy)
+          EOF
+        env:
+          TG_TOKEN: ${{ secrets.TG_TOKEN }}
+          TG_CHAT: ${{ secrets.TG_CHAT }}
