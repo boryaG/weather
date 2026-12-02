@@ -1,35 +1,25 @@
 name: rain-alert
 on:
   schedule:
-    # GitHub often starts scheduled runs late (sometimes by hours), so try every
-    # 30 min through the morning; the first run at/after 07:00 Israel time sends,
-    # later runs that day see the marker and skip.
-    - cron: "7,37 4-9 * * *"
+    - cron: "0 4 * * *"   # 07:00 Israel summer time (UTC+3)
+    - cron: "0 5 * * *"   # 07:00 Israel winter time (UTC+2)
   workflow_dispatch:
 jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - id: day
-        run: echo "date=$(TZ=Asia/Jerusalem date +%F)" >> "$GITHUB_OUTPUT"
-
-      - id: marker
-        if: github.event_name == 'schedule'
-        uses: actions/cache/restore@v4
-        with:
-          path: sent.txt
-          key: rain-sent-${{ steps.day.outputs.date }}
-
-      - if: steps.marker.outputs.cache-hit != 'true'
-        run: |
+      - run: |
           python3 - <<'EOF'
           import json, os, urllib.request, urllib.parse
           from datetime import datetime
           from zoneinfo import ZoneInfo
           now = datetime.now(ZoneInfo("Asia/Jerusalem"))
-          scheduled = os.environ.get("GITHUB_EVENT_NAME") == "schedule"
-          if scheduled and not (7 <= now.hour < 13):
-              print("Outside 07:00-13:00 window, skipping:", now)
+          summer = now.utcoffset().total_seconds() == 3 * 3600
+          cron = os.environ.get("CRON", "")
+          # Only one of the two crons is the 07:00 one for the current season.
+          # Decide by which cron fired, not the current hour, so a late start still sends.
+          if (cron == "0 4 * * *" and not summer) or (cron == "0 5 * * *" and summer):
+              print("Other season's cron, skipping.")
               raise SystemExit
           CITIES = {"Netanya": (32.33, 34.86), "Ramat Gan": (32.07, 34.82)}
           parts = []
@@ -49,15 +39,8 @@ jobs:
               print(urllib.request.urlopen(f"https://api.telegram.org/bot{os.environ['TG_TOKEN']}/sendMessage", data).read().decode())
           else:
               print("No rain expected, nothing sent.")
-          if scheduled:
-              open("sent.txt", "w").write(now.isoformat())
           EOF
         env:
+          CRON: ${{ github.event.schedule }}
           TG_TOKEN: ${{ secrets.TG_TOKEN }}
           TG_CHAT: ${{ secrets.TG_CHAT }}
-
-      - if: hashFiles('sent.txt') != ''
-        uses: actions/cache/save@v4
-        with:
-          path: sent.txt
-          key: rain-sent-${{ steps.day.outputs.date }}
