@@ -1,8 +1,8 @@
 name: rain-alert
 on:
   schedule:
-    - cron: "0 4 * * *"   # 07:00 in summer (UTC+3)
-    - cron: "0 5 * * *"   # 07:00 in winter (UTC+2)
+    - cron: "0 4 * * *"   # 07:00 Israel summer time (UTC+3)
+    - cron: "0 5 * * *"   # 07:00 Israel winter time (UTC+2)
   workflow_dispatch:
 jobs:
   check:
@@ -14,7 +14,12 @@ jobs:
           from datetime import datetime
           from zoneinfo import ZoneInfo
           now = datetime.now(ZoneInfo("Asia/Jerusalem"))
-          if os.environ.get("GITHUB_EVENT_NAME") == "schedule" and now.hour != 7:
+          summer = now.utcoffset().total_seconds() == 3 * 3600
+          cron = os.environ.get("CRON", "")
+          # Only one of the two crons is the 07:00 one for the current season.
+          # Decide by which cron fired, not the current hour, so a late start still sends.
+          if (cron == "0 4 * * *" and not summer) or (cron == "0 5 * * *" and summer):
+              print("Other season's cron, skipping.")
               raise SystemExit
           CITIES = {"Netanya": (32.33, 34.86), "Ramat Gan": (32.07, 34.82)}
           parts = []
@@ -24,15 +29,18 @@ jobs:
                      "&timezone=Asia%2FJerusalem")
               h = json.load(urllib.request.urlopen(url))["hourly"]
               rainy = [t[11:16] for t, p, mm in zip(h["time"], h["precipitation_probability"], h["precipitation"])
-                       if p >= 50 or mm >= 0.3]
+                       if (p or 0) >= 50 or (mm or 0) >= 0.3]
               print(name, "rain hours:", rainy)
               if rainy:
-                  parts.append(f"📍 {name}\nHours: {', '.join(rainy)}\nMax chance: {max(h['precipitation_probability'])}%")
+                  parts.append(f"📍 {name}\nHours: {', '.join(rainy)}\nMax chance: {max(p or 0 for p in h['precipitation_probability'])}%")
           if parts:
               txt = "☔ Rain expected today\n\n" + "\n\n".join(parts)
               data = urllib.parse.urlencode({"chat_id": os.environ["TG_CHAT"], "text": txt}).encode()
-              urllib.request.urlopen(f"https://api.telegram.org/bot{os.environ['TG_TOKEN']}/sendMessage", data)
+              print(urllib.request.urlopen(f"https://api.telegram.org/bot{os.environ['TG_TOKEN']}/sendMessage", data).read().decode())
+          else:
+              print("No rain expected, nothing sent.")
           EOF
         env:
+          CRON: ${{ github.event.schedule }}
           TG_TOKEN: ${{ secrets.TG_TOKEN }}
           TG_CHAT: ${{ secrets.TG_CHAT }}
