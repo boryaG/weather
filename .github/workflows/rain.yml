@@ -1,8 +1,7 @@
 name: rain-alert
 on:
-  schedule:
-    - cron: "0 4 * * *"   # 07:00 Israel summer time (UTC+3)
-    - cron: "0 5 * * *"   # 07:00 Israel winter time (UTC+2)
+  # Started at exactly 07:00 Asia/Jerusalem by an external scheduler (cron-job.org)
+  # through the GitHub API. GitHub's own "schedule" trigger runs hours late.
   workflow_dispatch:
 jobs:
   check:
@@ -14,13 +13,6 @@ jobs:
           from datetime import datetime
           from zoneinfo import ZoneInfo
           now = datetime.now(ZoneInfo("Asia/Jerusalem"))
-          summer = now.utcoffset().total_seconds() == 3 * 3600
-          cron = os.environ.get("CRON", "")
-          # Only one of the two crons is the 07:00 one for the current season.
-          # Decide by which cron fired, not the current hour, so a late start still sends.
-          if (cron == "0 4 * * *" and not summer) or (cron == "0 5 * * *" and summer):
-              print("Other season's cron, skipping.")
-              raise SystemExit
           CITIES = {"Netanya": (32.33, 34.86), "Ramat Gan": (32.07, 34.82)}
           parts = []
           for name, (lat, lon) in CITIES.items():
@@ -41,6 +33,5 @@ jobs:
               print("No rain expected, nothing sent.")
           EOF
         env:
-          CRON: ${{ github.event.schedule }}
           TG_TOKEN: ${{ secrets.TG_TOKEN }}
           TG_CHAT: ${{ secrets.TG_CHAT }}
